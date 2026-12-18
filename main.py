@@ -11,6 +11,7 @@ from bisect import bisect
 from pathlib import Path
 
 import panel
+import web
 from state import DAY, GUARD, State, atomic_write
 
 log = logging.getLogger(__name__)
@@ -42,15 +43,22 @@ def save_frame(directory, frame):
 
 def update(state, directory, config, preview):
     state.advance()
-    if state.remaining:
-        return min(state.remaining, CHECK)
     if state.cooldown:
         return state.cooldown
 
-    choice = next_local(Path(config["album_dir"]), state.cursor, config["rotation"])
-    if choice is None:
-        return CHECK
-    frame, cursor = choice
+    cursor = state.cursor
+    frame = None
+    if "web" in config:
+        frame = web.fetch(config["web"], config["rotation"])
+        state.advance()
+    if frame is None:
+        if state.remaining:
+            return min(state.remaining, CHECK)
+        choice = next_local(Path(config["album_dir"]), cursor, config["rotation"])
+        if choice is None:
+            return CHECK
+        frame, cursor = choice
+
     digest = hashlib.sha256(frame.tobytes()).hexdigest()
     if digest != state.digest:
         # Persist intent before the first GPIO operation. A killed process leaves
@@ -76,13 +84,15 @@ def update(state, directory, config, preview):
                 # A full disk must not turn a successful display into a repeat draw.
                 log.warning("Could not save frame copy")
         state.digest = digest
+        state.remaining = DAY
         log.info("Updated frame")
-    else:
-        log.info("Frame unchanged")
 
+    # Identical online polls must not postpone tomorrow's fallback. At the
+    # daily boundary an available, unchanged web frame wins another day.
     state.cursor = cursor
-    state.remaining = DAY
-    return CHECK
+    if not state.remaining:
+        state.remaining = DAY
+    return min(state.remaining, CHECK)
 
 
 def run(config, once, preview):
@@ -114,6 +124,11 @@ def main():
         if config["rotation"] not in ("cw", "ccw") or not all(
                 Path(config[key]).is_absolute() for key in ("album_dir", "state_dir")):
             raise ValueError
+        if "web" in config:
+            if args.config.stat().st_mode & 0o077:
+                log.error("Web configuration must be private (mode 0600)")
+                return 1
+            web.validate(config["web"])
         run(config, args.once, args.preview)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         log.error("Viewer stopped. Check configuration, state storage and lock.")

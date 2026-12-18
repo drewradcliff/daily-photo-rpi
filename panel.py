@@ -12,9 +12,9 @@ PALETTE.putpalette((0, 0, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255,
                     255, 0, 0, 255, 255, 0, 255, 128, 0))
 
 
-def render(source, rotation, formats=("JPEG", "PNG")):
+def render(source, rotation, formats=("JPEG", "PNG"), max_edge=None):
     with Image.open(source, formats=formats) as photo:
-        if photo.width * photo.height > 32_000_000:
+        if photo.width * photo.height > 32_000_000 or (max_edge and max(photo.size) > max_edge):
             raise ValueError("photo too large")
         # Let libjpeg downsample during decode on the Zero.
         photo.draft("RGB", (800, 800))
