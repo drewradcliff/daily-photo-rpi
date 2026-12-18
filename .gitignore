@@ -1,2 +1,15 @@
-.venv
+.venv/
 .env
+.env.*
+__pycache__/
+*.pyc
+config.json
+album/
+state/
+preview/
+*.jpg
+*.jpeg
+*.png
+*.JPG
+*.JPEG
+*.PNG

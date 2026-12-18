@@ -1,0 +1,5 @@
+{
+  "album_dir": "/srv/daily-photo/album",
+  "state_dir": "/var/lib/daily-photo",
+  "rotation": "cw"
+}

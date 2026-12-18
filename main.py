@@ -1,40 +1,113 @@
-import os
-import sys
+"""Daily Photo viewer. Run continuously under systemd or make one decision."""
 
-libdir = "./lib/e-Paper/RaspberryPi_JetsonNano/python/lib"
-if os.path.exists(libdir):
-    sys.path.append(libdir)
-
+import argparse
+import fcntl
+import hashlib
+import json
 import logging
-import requests
-from waveshare_epd import epd7in3f
-from PIL import Image
-from dotenv import load_dotenv
+import os
+import time
+from bisect import bisect
+from pathlib import Path
 
-load_dotenv()
+import panel
+from state import DAY, GUARD, State, atomic_write
 
-logging.basicConfig(level=logging.DEBUG)
+CHECK = 300
 
-try:
-    response = requests.get(os.getenv("DAILY_PHOTO_API_URL")).json()
-    print(response)
-    image_response = requests.get(response['activeImage'], stream=True)
-    image = Image.open(image_response.raw)
 
-    epd = epd7in3f.EPD()
-    epd.init()
-    epd.Clear()
-    
-    logging.info("1.Drawing on the image...")
-    Himage = Image.new('RGB', (epd.width, epd.height), epd.WHITE)  # 255: clear the frame
-    epd.display(epd.getbuffer(Himage))
-    epd.display(epd.getbuffer(image.resize((800, 480))))
-    epd.sleep()
+def next_local(album, cursor, rotation):
+    try:
+        names = sorted(p.name for p in album.iterdir()
+                       if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
+    except OSError:
+        logging.warning("Album unavailable")
+        return None
+    start = bisect(names, cursor)
+    for name in names[start:] + names[:start]:
+        try:
+            path = album / name
+            if path.is_file() and not path.is_symlink():
+                return panel.render(path, rotation), name
+        except Exception:
+            logging.warning("Skipping unreadable album image")
+    logging.warning("No usable album photos")
+    return None
 
-except IOError as e:
-    logging.info(e)
-    
-except KeyboardInterrupt:    
-    logging.info("ctrl + c:")
-    epd7in3f.epdconfig.module_exit(cleanup=True)
-    exit()
+
+def update(state, directory, config, preview):
+    state.advance()
+    if state.remaining:
+        return min(state.remaining, CHECK)
+    if state.cooldown:
+        return state.cooldown
+
+    choice = next_local(Path(config["album_dir"]), state.cursor, config["rotation"])
+    if choice is None:
+        return CHECK
+    frame, cursor = choice
+    digest = hashlib.sha256(frame.tobytes()).hexdigest()
+    if digest != state.digest:
+        # Persist intent before the first GPIO operation. A killed process leaves
+        # an uncertain completion time and must wait a full guard on restart.
+        state.pending = True
+        state.save(directory)
+        try:
+            if not preview:
+                panel.display(frame)
+            atomic_write(directory / "last.png", lambda f: frame.save(f, "PNG"))
+        except Exception:
+            logging.error("Display or cache write failed")
+            return GUARD
+        finally:
+            state.advance()
+            state.cooldown = GUARD
+            state.pending = False
+        state.digest = digest
+        logging.info("Updated frame")
+    else:
+        logging.info("Frame unchanged")
+
+    state.cursor = cursor
+    state.remaining = DAY
+    return CHECK
+
+
+def run(config, once, preview):
+    directory = Path(config["state_dir"])
+    if preview:
+        directory = directory / "preview"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (directory / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = State.load(directory)
+        while True:
+            delay = update(state, directory, config, preview)
+            state.save(directory)
+            if once:
+                return
+            time.sleep(delay)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--preview", action="store_true", help="isolated state, no GPIO")
+    parser.add_argument("--once", action="store_true", help="check once, respecting timers")
+    args = parser.parse_args()
+    os.umask(0o077)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        config = json.loads(args.config.read_text())
+        if config["rotation"] not in ("cw", "ccw") or not all(
+                Path(config[key]).is_absolute() for key in ("album_dir", "state_dir")):
+            raise ValueError
+        run(config, args.once, args.preview)
+    except Exception:
+        logging.error("Viewer stopped. Check configuration, state storage and lock.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

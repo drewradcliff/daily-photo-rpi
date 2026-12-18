@@ -1,0 +1,22 @@
+[Unit]
+Description=Daily Photo e-paper viewer
+After=local-fs.target
+
+[Service]
+User=daily-photo
+SupplementaryGroups=gpio spi
+Environment=GPIOZERO_PIN_FACTORY=lgpio
+WorkingDirectory=/var/lib/daily-photo
+StateDirectory=daily-photo
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/daily-photo/main.py --config /etc/daily-photo/config.json
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
