@@ -38,6 +38,44 @@ time. A reboot with prior state, interrupted draw or invalid state starts a
 fresh 180-second guard. Invalid state restarts album selection. Don't delete
 state, switch directories or run another display program on the same panel.
 
+## Optional web sync
+
+Omit `web` for offline-only operation. To enable sync, add this member to the
+private config alongside `rotation`, replacing both placeholders locally.
+
+```json
+"web": {
+  "device_id": "<device UUID>",
+  "token": "<64 hexadecimal characters>"
+}
+```
+
+Use one device grant scoped to `photo:read-active` per installation. Keep the
+file readable only by the service account (0600). The service rejects malformed
+credentials and group/world permissions at startup. Keep the token out of Git,
+command lines, logs and the unit. To rotate, replace the local grant, restart
+the service and revoke the old grant in the web app. Revocation blocks new
+downloads. It does not erase the retained panel image or private frame copy.
+
+The viewer checks at startup and about every five minutes, subject to the
+refresh guard. It sends `GET https://daily-photo-mu.vercel.app/api/photo/<device UUID>`
+with `Authorization: Bearer <token>`. The host is fixed. HTTPS uses system CA
+verification and a 15-second socket timeout. Redirects are never followed.
+Only a decodable 200 `image/jpeg` within the app limits (768 KiB, 1600 pixels
+per edge) is eligible. Each successful poll downloads the active JPEG. The
+viewer cannot list, upload, activate or delete photos.
+
+- A changed web frame takes priority and starts a new 24-hour interval.
+  Matching polls leave the deadline alone. An unchanged, available web photo
+  at the deadline stays for another day without refreshing.
+- On timeout, TLS failure (including an unset system clock), 401 (check the
+  grant), 404 (no active photo), other errors or invalid data, the current
+  frame stays until the next daily deadline. With no good frame the local
+  album is tried immediately, subject to the guard.
+- During a longer outage, daily album rotation continues from its own cursor.
+  Web polling continues during fallback. A valid response resumes web display
+  on the next eligible poll, even between daily deadlines.
+
 ## Deployment plan (on the Pi only)
 
 1. With power off, mount the F panel and HAT per the manual. Enable SPI via
@@ -67,11 +105,12 @@ state, switch directories or run another display program on the same panel.
 
 From the checkout with Python 3.9+ and Pillow 11 or later, initialize the
 submodule as above and run `python3 -m unittest discover -s tests -v`.
-The suite creates synthetic photos, runs the unit's command with substituted
+The suite uses synthetic photos, mocks the HTTPS socket, runs the unit's command with substituted
 paths and simulated time, and exercises the pinned driver with GPIO stubbed.
 
 For a one-shot preview, copy the example to a private temporary config and
 point both directories at absolute scratch paths with synthetic album images.
+Omit `web` for this check. Preview still polls if a web grant is configured.
 Run `python3 main.py --config /path/to/config.json --preview --once` and
 inspect `<state_dir>/preview/last.png`. Preview isolates progress and never
 imports GPIO. Reuse its state to exercise the timers. Without `--preview`
