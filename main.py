@@ -13,6 +13,7 @@ from pathlib import Path
 import panel
 from state import DAY, GUARD, State, atomic_write
 
+log = logging.getLogger(__name__)
 CHECK = 300
 
 
@@ -21,7 +22,7 @@ def next_local(album, cursor, rotation):
         names = sorted(p.name for p in album.iterdir()
                        if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
     except OSError:
-        logging.warning("Album unavailable")
+        log.warning("Album unavailable")
         return None
     start = bisect(names, cursor)
     for name in names[start:] + names[:start]:
@@ -29,10 +30,14 @@ def next_local(album, cursor, rotation):
             path = album / name
             if path.is_file() and not path.is_symlink():
                 return panel.render(path, rotation), name
-        except Exception:
-            logging.warning("Skipping unreadable album image")
-    logging.warning("No usable album photos")
+        except Exception:  # noqa: BLE001 - isolate individual image decoder failures
+            log.warning("Skipping unreadable album image")
+    log.warning("No usable album photos")
     return None
+
+
+def save_frame(directory, frame):
+    atomic_write(directory / "last.png", lambda f: frame.save(f, "PNG"))
 
 
 def update(state, directory, config, preview):
@@ -53,20 +58,27 @@ def update(state, directory, config, preview):
         state.pending = True
         state.save(directory)
         try:
-            if not preview:
+            if preview:
+                save_frame(directory, frame)
+            else:
                 panel.display(frame)
-            atomic_write(directory / "last.png", lambda f: frame.save(f, "PNG"))
-        except Exception:
-            logging.error("Display or cache write failed")
+        except Exception:  # noqa: BLE001 - vendor drivers raise backend-specific errors
+            log.error("Display failed")
             return GUARD
         finally:
             state.advance()
             state.cooldown = GUARD
             state.pending = False
+        if not preview:
+            try:
+                save_frame(directory, frame)
+            except OSError:
+                # A full disk must not turn a successful display into a repeat draw.
+                log.warning("Could not save frame copy")
         state.digest = digest
-        logging.info("Updated frame")
+        log.info("Updated frame")
     else:
-        logging.info("Frame unchanged")
+        log.info("Frame unchanged")
 
     state.cursor = cursor
     state.remaining = DAY
@@ -103,8 +115,8 @@ def main():
                 Path(config[key]).is_absolute() for key in ("album_dir", "state_dir")):
             raise ValueError
         run(config, args.once, args.preview)
-    except Exception:
-        logging.error("Viewer stopped. Check configuration, state storage and lock.")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        log.error("Viewer stopped. Check configuration, state storage and lock.")
         return 1
     return 0
 

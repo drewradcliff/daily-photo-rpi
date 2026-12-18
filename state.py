@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
 
+log = logging.getLogger(__name__)
 DAY = 24 * 60 * 60
 GUARD = 180
 
@@ -80,9 +81,10 @@ class State:
                 state.advance()
             return state
         except FileNotFoundError:
-            return cls(boot, now)
+            # Missing metadata beside a saved frame is not a fresh install.
+            return cls(boot, now, cooldown=GUARD if (directory / "last.png").exists() else 0)
         except (AttributeError, ValueError, TypeError, RecursionError):
-            logging.warning("Invalid state, waiting before first refresh")
+            log.warning("Invalid state, waiting before first refresh")
             return cls(boot, now, cooldown=GUARD)
 
     def advance(self):

@@ -33,7 +33,7 @@ class ViewerCase(unittest.TestCase):
         self.state = self.root / "state"
         self.record = self.state / "state.json"
         self.config = self.root / "config.json"
-        self.settings = dict(state_dir=str(self.state), album_dir=str(self.album), rotation="cw")
+        self.settings = {"state_dir": str(self.state), "album_dir": str(self.album), "rotation": "cw"}
         self.now = 2000
         self.boot = BOOT
         self.draw = Mock()
@@ -129,13 +129,31 @@ class OfflineTests(ViewerCase):
         self.draw.assert_called_once()
         self.assertEqual(self.saved()["cursor"], "2.png")
 
+    def test_missing_metadata_beside_cache_still_guards_panel(self):
+        self.photo("1.png", "red")
+        self.service()
+        self.record.unlink()
+        self.photo("1.png", "blue")
+        self.service()
+        self.draw.assert_called_once()
+        self.now += GUARD
+        self.service()
+        self.assertEqual(self.draw.call_count, 2)
+
+    def test_cache_write_failure_does_not_repeat_successful_display(self):
+        self.photo("1.png", "red")
+        with patch("PIL.Image.Image.save", side_effect=OSError()):
+            self.service(2)
+        self.assertEqual(self.saved()["cursor"], "1.png")
+        self.draw.assert_called_once()
+
     def test_corrupt_progress_waits_then_recovers(self):
         self.photo("1.png", "blue")
         self.service()
         good = self.saved()
-        for bad in (dict(remaining=float("nan")), dict(remaining=-1), dict(at="bad"),
-                    dict(cooldown=181), dict(cursor="../a.png"), dict(cursor=True),
-                    dict(digest="x"), dict(remaining=2**60), dict(boot="")):
+        for bad in ({"remaining": float("nan")}, {"remaining": -1}, {"at": "bad"},
+                    {"cooldown": 181}, {"cursor": "../a.png"}, {"cursor": True},
+                    {"digest": "x"}, {"remaining": 2**60}, {"boot": ""}):
             with self.subTest(bad=bad):
                 self.record.write_text(json.dumps({**good, **bad}))
                 self.service()
