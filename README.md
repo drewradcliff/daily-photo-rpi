@@ -76,6 +76,53 @@ viewer cannot list, upload, activate or delete photos.
   Web polling continues during fallback. A valid response resumes web display
   on the next eligible poll, even between daily deadlines.
 
+### Keep the website's album on the SD card
+
+After the compatible web API has deployed, explicitly provision the display
+grant with `photo:read-album` scope (instead of `photo:read-active`) and add
+`"album_sync": true` to the same private `web` object. Without this opt-in,
+existing installations retain the active-JPEG-only behavior described above.
+No new credentials go in the repo. New scope enables read-only access to
+that owner's entire private album; it never allows uploads or admin actions.
+
+- Each poll reads the ordered UUID manifest and current active ID. It downloads
+  the active photo first if missing, then up to 12 missing photos per poll
+  (a 30-second batch budget checked before each request, plus any in-flight
+  request). Reconnect and subsequent five-minute polls fill the rest. Cached
+  immutable IDs are not fetched again; a corrupt/missing copy is repaired.
+- Photos live in `<state_dir>/cloud-album` (private mode 0700, JPEGs and index
+  mode 0600; preview has its own state directory). Each download is size-,
+  SHA-256- and JPEG-validated, atomically renamed and fsynced before inclusion
+  in the atomic index. A partial download cannot be selected. Power loss
+  before index commit can cause one re-download, not a broken frame.
+- While online, **Set Active** and the website's daily selection still win.
+  If internet goes away, the current frame stays until its existing daily
+  deadline; then the viewer advances in cached website upload order,
+  wrapping, before considering the separate preloaded folder. It persists
+  that cursor and uses powered time across reboots. When online again, the
+  site's current selection wins at the next eligible poll. If no selection
+  has been made (or the selected starting photo was deleted), use the local
+  fallback at the daily deadline, even with a downloaded gallery.
+- Each authorized manifest removes deleted IDs from rotation and reconciles
+  old files before fetching new ones. A 401/403 clears the cached album;
+  old active-only servers/grants (404/403) use the existing active endpoint.
+  A mere outage or invalid response is not a deletion. Revocation/deletion
+  cannot reach an offline frame or erase the persistent physical image or
+  `last.png`; that last good frame stays until the normal next selection.
+  Switching device credentials does not reuse the previous grant's cache.
+- The protocol supports at most 1,000 photos (768 KiB each, ~750 MiB maximum
+  cached JPEGs), with a 64 MiB free-space reserve. Oversized manifests are
+  rejected rather than truncated. The frame keeps its last good photo and
+  available verified copies if additional downloads cannot complete.
+
+Roll out the web API first, then the reviewed Pi code. If desired, change only
+the intended device grant's scope and enable `album_sync` in its private
+config; restart the service and check for a successful update before taking
+it offline. To revert to the old viewer behavior, remove the optional flag
+(or set false) and restart; removing private cached files should be done by
+an administrator while the service is stopped. Do not remove `state.json`
+or `last.png` to perform this upgrade.
+
 ## Deployment plan (on the Pi only)
 
 1. With power off, mount the F panel and HAT per the manual. Enable SPI via
