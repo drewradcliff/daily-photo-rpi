@@ -10,6 +10,7 @@ import time
 from bisect import bisect
 from pathlib import Path
 
+import album
 import panel
 import web
 from state import DAY, GUARD, State, atomic_write
@@ -46,18 +47,37 @@ def update(state, directory, config, preview):
     if state.cooldown:
         return state.cooldown
 
-    cursor = state.cursor
-    frame = None
+    cursor, cloud_cursor = state.cursor, state.cloud_cursor
+    frame, cache = None, None
     if "web" in config:
-        frame = web.fetch(config["web"], config["rotation"])
+        settings = config["web"]
+        if settings.get("album_sync"):
+            try:
+                cache = album.Cache(directory, settings)
+                status = cache.sync()
+                if status == "ok":
+                    choice = cache.active(config["rotation"])
+                    if choice is not None:
+                        frame, cloud_cursor = choice
+                elif status in ("legacy", "active-only"):
+                    frame = web.fetch(settings, config["rotation"])
+            except (OSError, ValueError):
+                log.warning("Album cache unavailable")
+        else:
+            frame = web.fetch(settings, config["rotation"])
         state.advance()
     if frame is None:
         if state.remaining:
             return min(state.remaining, CHECK)
-        choice = next_local(Path(config["album_dir"]), cursor, config["rotation"])
-        if choice is None:
-            return CHECK
-        frame, cursor = choice
+        if cache is not None:
+            choice = cache.next(cloud_cursor, config["rotation"])
+            if choice is not None:
+                frame, cloud_cursor = choice
+        if frame is None:
+            choice = next_local(Path(config["album_dir"]), cursor, config["rotation"])
+            if choice is None:
+                return CHECK
+            frame, cursor = choice
 
     digest = hashlib.sha256(frame.tobytes()).hexdigest()
     if digest != state.digest:
@@ -90,6 +110,7 @@ def update(state, directory, config, preview):
     # Identical online polls must not postpone tomorrow's fallback. At the
     # daily boundary an available, unchanged web frame wins another day.
     state.cursor = cursor
+    state.cloud_cursor = cloud_cursor
     if not state.remaining:
         state.remaining = DAY
     return min(state.remaining, CHECK)

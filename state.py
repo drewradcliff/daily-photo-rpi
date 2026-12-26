@@ -52,12 +52,16 @@ class State:
     cursor: str = ""
     digest: str = ""
     pending: bool = False
+    cloud_cursor: str = ""
 
     @classmethod
     def load(cls, directory):
         boot, now = boot_id(), time.monotonic()
         try:
             data = json.loads((directory / "state.json").read_bytes())
+            # Existing installations retain their timers and rendered frame.
+            if data.keys() == cls.__dataclass_fields__.keys() - {"cloud_cursor"}:
+                data["cloud_cursor"] = ""
             if data.keys() != cls.__dataclass_fields__.keys():
                 raise ValueError
             state = cls(**data)
@@ -71,7 +75,8 @@ class State:
                     and len(state.cursor.encode()) <= 255
                     and "/" not in state.cursor and "\0" not in state.cursor
                     and (not state.cursor or state.cursor.lower().endswith((".jpg", ".jpeg", ".png")))
-                    and (state.digest or not (state.remaining or state.cursor))):
+                    and (state.cloud_cursor == "" or str(UUID(state.cloud_cursor)) == state.cloud_cursor)
+                    and (state.digest or not (state.remaining or state.cursor or state.cloud_cursor))):
                 raise ValueError
             if state.boot != boot or state.at > now or state.pending:
                 # No trustworthy elapsed time across boots or interrupted draws.

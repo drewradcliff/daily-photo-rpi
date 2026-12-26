@@ -15,7 +15,8 @@ TIMEOUT = 15
 
 
 def validate(web):
-    if (set(web) != {"device_id", "token"}
+    if (set(web) not in ({"device_id", "token"}, {"device_id", "token", "album_sync"})
+            or type(web.get("album_sync", False)) is not bool
             or str(UUID(web["device_id"])) != web["device_id"].lower()
             or not re.fullmatch("[0-9a-fA-F]{64}", web["token"])):
         raise ValueError("Invalid web configuration")
